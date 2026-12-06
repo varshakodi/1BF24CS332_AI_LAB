@@ -1,0 +1,33 @@
+import math
+
+def alpha_beta(depth, idx, is_max, values, alpha, beta, max_depth):
+    if depth == max_depth:
+        return values[idx]
+
+    if is_max:
+        best = -math.inf
+        for i in range(2):
+            val = alpha_beta(depth + 1, idx * 2 + i, False, values, alpha, beta, max_depth)
+            best = max(best, val)
+            alpha = max(alpha, best)
+            if beta <= alpha:
+                print(f"Pruned at MAX node (depth {depth}, child {i+1} skipped) | alpha={alpha}, beta={beta}")
+                break
+        return best
+    else:
+        best = math.inf
+        for i in range(2):
+            val = alpha_beta(depth + 1, idx * 2 + i, True, values, alpha, beta, max_depth)
+            best = min(best, val)
+            beta = min(beta, best)
+            if beta <= alpha:
+                print(f"Pruned at MIN node (depth {depth}, child {i+1} skipped) | alpha={alpha}, beta={beta}")
+                break
+        return best
+
+# --- User Input ---
+values = list(map(int, input("Enter leaf node values (space-separated, power of 2): ").split()))
+max_depth = int(math.log2(len(values)))
+
+optimal_value = alpha_beta(0, 0, True, values, -math.inf, math.inf, max_depth)
+print(f"\nOptimal value at root (MAX): {optimal_value}")
