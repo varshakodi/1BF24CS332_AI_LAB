@@ -1,0 +1,203 @@
+import re
+
+# --- Helper Functions for Parsing & Formatting ---
+
+def is_variable(term):
+    """Convention: lowercase terms (e.g., x, y, z) are variables; Capitalized (e.g., John, Peanuts) are constants."""
+    return term[0].islower()
+
+def parse_literal(lit_str):
+    """Parses a literal like '~food(x)' into (is_negated, predicate, tuple_of_args)."""
+    lit_str = lit_str.strip()
+    is_neg = lit_str.startswith('~')
+    if is_neg:
+        lit_str = lit_str[1:].strip()
+    match = re.match(r'^(\w+)\(([^)]+)\)$', lit_str)
+    if not match:
+        raise ValueError(f"Invalid literal format: '{lit_str}'. Use format like pred(Arg1, Arg2).")
+    pred = match.group(1).strip()
+    args = tuple(arg.strip() for arg in match.group(2).split(','))
+    return (is_neg, pred, args)
+
+def parse_clause(clause_str):
+    """Parses a CNF clause like '~food(x) | likes(John, x)' into a frozenset of literals."""
+    literals = [parse_literal(part) for part in clause_str.split('|')]
+    return frozenset(literals)
+
+def format_literal(lit):
+    is_neg, pred, args = lit
+    prefix = "~" if is_neg else ""
+    return f"{prefix}{pred}({', '.join(args)})"
+
+def format_clause(clause):
+    if not clause:
+        return "{} (EMPTY CLAUSE)"
+    return " | ".join(format_literal(lit) for lit in sorted(clause))
+
+def negate_literal(lit):
+    is_neg, pred, args = lit
+    return (not is_neg, pred, args)
+
+# --- Unification & Substitution ---
+
+def apply_subst_term(term, subst):
+    while term in subst:
+        term = subst[term]
+    return term
+
+def apply_subst_literal(lit, subst):
+    is_neg, pred, args = lit
+    new_args = tuple(apply_subst_term(arg, subst) for arg in args)
+    return (is_neg, pred, new_args)
+
+def apply_subst_clause(clause, subst):
+    return frozenset(apply_subst_literal(lit, subst) for lit in clause)
+
+def unify(args1, args2, subst=None):
+    """Robinson's Unification Algorithm for argument tuples."""
+    if subst is None:
+        subst = {}
+    else:
+        subst = subst.copy()
+
+    if len(args1) != len(args2):
+        return None
+
+    for t1, t2 in zip(args1, args2):
+        t1 = apply_subst_term(t1, subst)
+        t2 = apply_subst_term(t2, subst)
+        if t1 == t2:
+            continue
+        elif is_variable(t1):
+            subst[t1] = t2
+        elif is_variable(t2):
+            subst[t2] = t1
+        else:
+            return None  # Two different constants cannot unify
+    return subst
+
+# --- Variable Standardization ---
+
+var_counter = 0
+
+def standardize_apart(clause):
+    """Renames all variables in a clause to unique names to avoid clashes."""
+    global var_counter
+    mapping = {}
+    new_literals = []
+    for is_neg, pred, args in clause:
+        new_args = []
+        for arg in args:
+            if is_variable(arg):
+                if arg not in mapping:
+                    var_counter += 1
+                    mapping[arg] = f"v{var_counter}"
+                new_args.append(mapping[arg])
+            else:
+                new_args.append(arg)
+        new_literals.append((is_neg, pred, tuple(new_args)))
+    return frozenset(new_literals)
+
+# --- Resolution Engine ---
+
+def resolve(c1, c2):
+    """Resolves two clauses and returns a list of (resolvent, substitution) pairs."""
+    c1_std = standardize_apart(c1)
+    c2_std = standardize_apart(c2)
+    resolvents = []
+
+    for l1 in c1_std:
+        for l2 in c2_std:
+            # Check for complementary literals (same predicate, opposite signs)
+            if l1[1] == l2[1] and l1[0] != l2[0]:
+                subst = unify(l1[2], l2[2])
+                if subst is not None:
+                    new_c1 = c1_std - {l1}
+                    new_c2 = c2_std - {l2}
+                    resolvent = apply_subst_clause(new_c1 | new_c2, subst)
+                    resolvents.append((resolvent, subst))
+    return resolvents
+
+def canonical_form(clause):
+    """Normalizes variable names to detect duplicate clauses."""
+    mapping = {}
+    counter = 0
+    norm_lits = []
+    for is_neg, pred, args in sorted(clause):
+        new_args = []
+        for arg in args:
+            if is_variable(arg):
+                if arg not in mapping:
+                    counter += 1
+                    mapping[arg] = f"_{counter}"
+                new_args.append(mapping[arg])
+            else:
+                new_args.append(arg)
+        norm_lits.append((is_neg, pred, tuple(new_args)))
+    return frozenset(norm_lits)
+
+def fol_resolution(kb_clauses, query_str):
+    """Proves the query using Set-of-Support Resolution."""
+    query_lit = parse_literal(query_str)
+    negated_query = frozenset([negate_literal(query_lit)])
+
+    print("\n--- Starting FOL Resolution ---")
+    print(f"Negated Query added to KB: {format_clause(negated_query)}\n")
+
+    all_clauses = list(kb_clauses) + [negated_query]
+    seen = {canonical_form(c) for c in all_clauses}
+    
+    # Set of Support: start resolving from the negated query
+    sos = [negated_query]
+    step = 1
+
+    while sos:
+        current = sos.pop(0)
+        for other in list(all_clauses):
+            if current == other:
+                continue
+            for resolvent, subst in resolve(current, other):
+                canon = canonical_form(resolvent)
+                if not resolvent:
+                    print(f"Step {step}: Resolve [{format_clause(current)}] and [{format_clause(other)}]")
+                    print(f"        Substitution: {subst}")
+                    print(f"        Resolvent   : {format_clause(resolvent)}")
+                    return True
+
+                if canon not in seen:
+                    seen.add(canon)
+                    all_clauses.append(resolvent)
+                    sos.append(resolvent)
+                    print(f"Step {step}: Resolve [{format_clause(current)}] and [{format_clause(other)}]")
+                    print(f"        Substitution: {subst}")
+                    print(f"        Resolvent   : {format_clause(resolvent)}\n")
+                    step += 1
+
+                if step > 200:  # Safety limit to prevent infinite loops on unprovable queries
+                    return False
+    return False
+
+# --- Main User Input Interface ---
+
+if __name__ == "__main__":
+    print("=== First-Order Logic Resolution Prover ===")
+    print("Rules for input:")
+    print("  - Use '~' for NOT, '|' for OR (CNF format).")
+    print("  - Use lowercase for variables (x, y, z) and Capitalized for constants (John, Peanuts).\n")
+
+    n = int(input("Enter the number of CNF clauses in the Knowledge Base: "))
+    kb = []
+    print("Enter each clause on a new line:")
+    for i in range(n):
+        c_str = input(f"Clause {i+1}: ")
+        kb.append(parse_clause(c_str))
+
+    query = input("\nEnter the Query to prove: ")
+
+    proved = fol_resolution(kb, query)
+    print("\n" + "=" * 45)
+    if proved:
+        print(f"RESULT: Contradiction found! '{query}' is PROVED.")
+    else:
+        print(f"RESULT: Could not prove '{query}' from the given KB.")
+    print("=" * 45)
